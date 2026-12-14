@@ -15,7 +15,7 @@ const fileUploadHandler = (customFile: FileUpload[] = []) => {
   const fileTypeArray: Required<FileUpload>[] = [
     {
       name: 'image',
-      type: ['image/jpeg', 'image/png', 'image/jpg'],
+      type: ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/heic'],
       maxCount: 3,
     },
     {
@@ -43,7 +43,8 @@ const fileUploadHandler = (customFile: FileUpload[] = []) => {
     for (const el of customFile) {
       fileTypeArray.push({
         name: el.name,
-        type: el.type?.length ? el.type : ['*'],
+        // custom fields (e.g. gallery) accept images unless types are given
+        type: el.type?.length ? el.type : ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/heic'],
         maxCount: el.maxCount ?? 3,
       });
     }
@@ -99,7 +100,7 @@ const fileUploadHandler = (customFile: FileUpload[] = []) => {
 
     if (!config) {
       return cb(
-        new ApiError(StatusCodes.BAD_REQUEST, 'Invalid file field')
+        new ApiError(StatusCodes.BAD_REQUEST, `Invalid file field "${file.fieldname}"`, 'INVALID_FILE')
       );
     }
 
@@ -110,7 +111,8 @@ const fileUploadHandler = (customFile: FileUpload[] = []) => {
     cb(
       new ApiError(
         StatusCodes.BAD_REQUEST,
-        `Only supports ${config.type.join(', ')}`
+        `Only supports ${config.type.join(', ')}`,
+        'INVALID_FILE'
       )
     );
   };
@@ -118,6 +120,10 @@ const fileUploadHandler = (customFile: FileUpload[] = []) => {
   return multer({
     storage,
     fileFilter,
+    limits: {
+      fileSize: Number(process.env.MAX_UPLOAD_MB || 20) * 1024 * 1024,
+      files: 20,
+    },
   }).fields(
     fileTypeArray.map(f => ({
       name: f.name,

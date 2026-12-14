@@ -1,6 +1,7 @@
 export type IVerifyEmail = {
   email: string;
-  oneTimeCode: number;
+  oneTimeCode?: number | string;
+  otp?: number | string;
 };
 
 export type ILoginData = {

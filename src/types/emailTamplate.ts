@@ -7,4 +7,15 @@ export type ICreateAccount = {
 export type IResetPassword = {
   email: string;
   otp: number;
+  name?: string;
+};
+
+export type IWelcome = {
+  name: string;
+  email: string;
+};
+
+export type IPasswordChanged = {
+  name?: string;
+  email: string;
 };

@@ -7,10 +7,14 @@ export const fileStreamHandler = async (req: Request, res: Response) => {
   try {
     const { folder, file } = req.params;
 
-    // Resolve file path
-    const filePath = path.join(process.cwd(), 'uploads', folder, file);
+    // Resolve file path and refuse anything outside ./uploads (path traversal)
+    const uploadsRoot = path.resolve(process.cwd(), 'uploads');
+    const filePath = path.resolve(uploadsRoot, folder, file);
+    if (!filePath.startsWith(uploadsRoot + path.sep) || folder.includes('..') || file.includes('..')) {
+      return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'File not found' });
+    }
 
-    if (!fs.existsSync(filePath)) {
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
       return res.status(404).json({ message: 'File not found' });
     }
 

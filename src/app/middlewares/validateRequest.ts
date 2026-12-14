@@ -1,16 +1,24 @@
 import { NextFunction, Request, Response } from 'express';
-import { AnyZodObject } from 'zod';
+import { AnyZodObject, ZodEffects } from 'zod';
+
+type Options = {
+  /** replace req.body with the parsed (coerced / stripped) body */
+  assignBody?: boolean;
+};
 
 const validateRequest =
-  (schema: AnyZodObject) =>
+  (schema: AnyZodObject | ZodEffects<AnyZodObject>, options: Options = {}) =>
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      await schema.parseAsync({
-        body: req.body,
+      const parsed: any = await schema.parseAsync({
+        body: req.body ?? {},
         params: req.params,
         query: req.query,
         cookies: req.cookies,
       });
+      if (options.assignBody && parsed?.body) {
+        req.body = parsed.body;
+      }
       next();
     } catch (error) {
       next(error);

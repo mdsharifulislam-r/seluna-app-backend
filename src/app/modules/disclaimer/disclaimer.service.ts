@@ -1,0 +1,32 @@
+
+import ApiError from "../../../errors/ApiError";
+import { IDisclaimer } from "./disclaimer.interface";
+import { Disclaimer } from "./disclaimer.model";
+import { StatusCodes } from "http-status-codes";
+
+const createDisclaimerToDB = async (payload: Partial<IDisclaimer>) => {
+    const createDisclaimer = await Disclaimer.findOne({ type: payload.type });
+
+    if (createDisclaimer) {
+        const data = await Disclaimer.findOneAndUpdate({ type: payload.type }, { content: payload.content }, { new: true });
+        return data;
+    }
+    return await Disclaimer.create(payload)
+}
+
+// I always get pain when I choose someting
+// GET /disclaimer without ?type returns the general disclaimer
+const getDisclaimerToDB = async (type?: string) => {
+    const disclaimer = await Disclaimer.findOne({ type: type || "disclaimer" }, { content: 1 }).exec();
+    if (!disclaimer) {
+        return ""
+    }
+
+    return disclaimer.content;
+}
+
+
+export const DisclaimerService = {
+    createDisclaimerToDB,
+    getDisclaimerToDB,
+}
