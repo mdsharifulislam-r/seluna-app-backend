@@ -57,7 +57,9 @@ const updateUserZodSchema = z.object({
   interests: z.array(z.string()).optional(),
   languages: z.array(z.string()).optional(),
   // Seluna is women-only (enforced by the Veriff ID check)
-  gender: z.enum(['female'], { invalid_type_error: 'Seluna is for women only', errorMap: () => ({ message: 'Seluna is for women only' }) }).optional(),
+  gender: z
+    .enum(['female'], { errorMap: () => ({ message: 'Seluna is for women only' }) })
+    .optional(),
   gallery: z.array(z.string()).optional(),
   allow_match_suggestions: z.boolean().optional(),
   allow_all_events_invitations: z.boolean().optional(),
