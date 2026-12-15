@@ -10,6 +10,7 @@ import {
   AMENITY_KEYWORDS,
   AMENITY_LABELS,
   DEFAULT_PAGE_SIZE,
+  DEFAULT_LOCATION,
   DEFAULT_RADIUS_METERS,
   GOOGLE_PAGE_SIZE,
   GOOGLE_PLACE_TYPE_MAP,
@@ -354,11 +355,11 @@ const getPlaces = async (
     }
   }
 
-  if (lat === undefined && lng === undefined && !search) {
-    throw new ApiError(
-      StatusCodes.BAD_REQUEST,
-      'Provide coordinates (lat, lng) or a place name'
-    );
+  // no coordinates (from the query or the user's saved location) and no place
+  // name: fall back to New York instead of failing
+  if ((lat === undefined || lng === undefined) && !search) {
+    lat = DEFAULT_LOCATION.lat;
+    lng = DEFAULT_LOCATION.lng;
   }
 
   const origin =

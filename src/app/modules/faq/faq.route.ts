@@ -62,7 +62,8 @@ router.get(
       data,
       meta: {
         support: {
-          email: process.env.EMAIL_SUPPORT || process.env.EMAIL_FROM || null,
+          // public support address only; never fall back to the SMTP sender
+          email: process.env.EMAIL_SUPPORT?.trim() || null,
           responseTime: 'within 24 hours',
         },
       },

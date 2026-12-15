@@ -80,6 +80,9 @@ export const PLACE_CACHE_TTL = {
 };
 
 export const DEFAULT_RADIUS_METERS = 5000;
+
+/** Used when a place search has no coordinates, no saved user location and no place name. */
+export const DEFAULT_LOCATION = { lat: 40.7128, lng: -74.006, name: 'New York, NY, USA' };
 export const MAX_RADIUS_METERS = 50000;
 export const DEFAULT_PAGE_SIZE = 10;
 export const GOOGLE_PAGE_SIZE = 20;
