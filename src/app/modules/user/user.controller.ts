@@ -42,15 +42,11 @@ const getUserProfile = catchAsync(async (req: Request, res: Response) => {
 const updateProfile = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const user = req.user;
-    let image = getSingleFilePath(req.files, 'image');
-    const gallery = getMultipleFilesPath(req.files, 'gallery');
-
-    const data = {
-      image,
-      gallery,
-      ...req.body,
-    };
-    const result = await UserService.updateProfileToDB(user, data);
+    // files decide image / new gallery photos; JSON can never set file paths
+    const result = await UserService.updateProfileToDB(user, req.body, {
+      image: getSingleFilePath(req.files, 'image'),
+      gallery: getMultipleFilesPath(req.files, 'gallery'),
+    });
 
     sendResponse(res, {
       success: true,
@@ -60,6 +56,16 @@ const updateProfile = catchAsync(
     });
   },
 );
+
+const deleteGalleryPhoto = catchAsync(async (req: Request, res: Response) => {
+  const result = await UserService.deleteGalleryPhotoFromDB(req.user, req.body.image);
+  sendResponse(res, {
+    success: true,
+    statusCode: StatusCodes.OK,
+    message: 'Photo removed from your gallery',
+    data: result,
+  });
+});
 
 const uploadFile = catchAsync(async (req: Request, res: Response) => {
   const file = getSingleFilePath(req.files, 'image');
@@ -72,24 +78,13 @@ const uploadFile = catchAsync(async (req: Request, res: Response) => {
 });
 
 const completeOnboarding = catchAsync(async (req: Request, res: Response) => {
-  // Optional: if the client sends a token, it must belong to the same user.
-  const authHeader = req.headers.authorization;
-  if (authHeader?.startsWith('Bearer ')) {
-    let tokenUser: any;
-    try {
-      tokenUser = jwtHelper.verifyToken(
-        authHeader.slice(7).trim(),
-        config.jwt.jwt_secret as Secret,
-      );
-    } catch {
-      throw new ApiError(StatusCodes.UNAUTHORIZED, 'Invalid or expired token');
-    }
-    if (String(tokenUser?.id) !== String(req.params.id)) {
-      throw new ApiError(
-        StatusCodes.FORBIDDEN,
-        "You don't have permission to update this user",
-      );
-    }
+  // the access token proves ownership: it must belong to :id
+  if (String(req.user?.id) !== String(req.params.id)) {
+    throw new ApiError(
+      StatusCodes.FORBIDDEN,
+      "You can only complete your own onboarding",
+      'FORBIDDEN',
+    );
   }
 
   const payload = req.body;
@@ -312,6 +307,7 @@ export const UserController = {
   createUser,
   getUserProfile,
   updateProfile,
+  deleteGalleryPhoto,
   uploadFile,
   completeOnboarding,
   getMatchUsers,

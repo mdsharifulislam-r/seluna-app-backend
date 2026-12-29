@@ -82,12 +82,14 @@ const globalErrorHandler: ErrorRequestHandler = (error, req, res, next) => {
       code = field === 'email' ? 'EMAIL_ALREADY_EXISTS' : 'CONFLICT';
       errorMessages = [{ path: field || '', message }];
     } else if (error instanceof MulterError) {
-      statusCode =
-        error.code === 'LIMIT_FILE_SIZE' ? StatusCodes.REQUEST_TOO_LONG : StatusCodes.BAD_REQUEST;
+      // 400 for every upload problem: the app treats 400 as "show the message"
+      statusCode = StatusCodes.BAD_REQUEST;
       message =
         error.code === 'LIMIT_UNEXPECTED_FILE'
           ? `Unexpected file field "${error.field}" or too many files`
-          : error.message;
+          : error.code === 'LIMIT_FILE_SIZE'
+            ? `File too large. The limit is ${Number(process.env.MAX_UPLOAD_MB) || 20} MB per file`
+            : error.message;
       code = 'INVALID_FILE';
       errorMessages = [{ path: error.field || '', message }];
     } else if (error?.type === 'entity.parse.failed') {

@@ -162,6 +162,7 @@ const userSchema = new Schema<IUser, UserModal>(
         messages: true,
         events: true,
         offer_and_updates: true,
+        email_notifications: true,
       },
     },
     languages: {

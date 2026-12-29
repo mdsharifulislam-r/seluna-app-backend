@@ -16,7 +16,9 @@ import { User } from '../modules/user/user.model';
 const ALLOWED_BEFORE_VERIFICATION: { methods?: string[]; path: RegExp }[] = [
   { path: /^\/api\/v1\/auth(\/|$)/ },
   { path: /^\/api\/v1\/verification(\/|$)/ },
-  { path: /^\/api\/v1\/user\/profile\/?$/ },
+  { path: /^\/api\/v1\/user\/profile(\/gallery)?\/?$/ },
+  { path: /^\/api\/v1\/user\/notification-settings\/?$/ },
+  { path: /^\/api\/v1\/user\/complete-onboarding\/[^/]+\/?$/ },
   { methods: ['DELETE'], path: /^\/api\/v1\/user\/?$/ },
   { path: /^\/api\/v1\/notification(\/|$)/ },
 ];

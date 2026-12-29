@@ -75,62 +75,177 @@ const createUserToDB = async (body: Partial<IUser>) => {
   };
 };
 
-const getUserProfileFromDB = async (
-  user: JwtPayload
+const GALLERY_MAX = 6;
+const GALLERY_MIN = 2;
+
+const NOTIFICATION_DEFAULTS = {
+  all_notifications: true,
+  matches: true,
+  messages: true,
+  events: true,
+  offer_and_updates: true,
+  email_notifications: true,
+};
+
+/** Fields never returned by the profile endpoints. */
+const PRIVATE_PROFILE_FIELDS = ['password', 'authentication', 'verification_session_id', 'isSeed', '__v'];
+
+/** Same shape for GET and PATCH /user/profile: all 6 notification keys, no private fields. */
+const toProfile = (doc: any) => {
+  const profile: any = { ...doc };
+  for (const key of PRIVATE_PROFILE_FIELDS) delete profile[key];
+  profile.gallery = Array.isArray(profile.gallery) ? profile.gallery : [];
+  profile.notifications_settings = { ...NOTIFICATION_DEFAULTS, ...(profile.notifications_settings || {}) };
+  profile.identity_verified = !!profile.identity_verified;
+  profile.age_verified = !!profile.age_verified;
+  profile.verification_status = profile.verification_status || 'none';
+  return profile;
+};
+
+const getUserProfileFromDB = async (user: JwtPayload): Promise<Partial<IUser>> => {
+  const { id } = user;
+  const isExistUser = await User.findById(id).populate('subscription').lean();
+  if (!isExistUser || isExistUser.status === 'delete') {
+    throw new ApiError(StatusCodes.NOT_FOUND, "User doesn't exist!", 'USER_NOT_FOUND');
+  }
+  return toProfile(isExistUser);
+};
+
+/**
+ * PATCH /user/profile. `payload` is the validated JSON (multipart "data" or the
+ * body); `files` are the uploaded paths. Only listed profile fields can change.
+ */
+const updateProfileToDB = async (
+  user: JwtPayload,
+  payload: Partial<IUser> & { notifications_settings?: Record<string, boolean | undefined> },
+  files: { image?: string; gallery?: string[] } = {}
 ): Promise<Partial<IUser>> => {
   const { id } = user;
-  const isExistUser = await User.findById(id)
-    .populate('subscription')
-    .lean();
+  const isExistUser = await User.findById(id);
   if (!isExistUser || isExistUser.status === 'delete') {
     throw new ApiError(StatusCodes.NOT_FOUND, "User doesn't exist!", 'USER_NOT_FOUND');
   }
 
-  return isExistUser;
-};
-
-const updateProfileToDB = async (
-  user: JwtPayload,
-  payload: Partial<IUser>
-): Promise<Partial<IUser | null>> => {
-  const { id } = user;
-  const isExistUser = await User.isExistUserById(id);
-  if (!isExistUser) {
-    throw new ApiError(StatusCodes.NOT_FOUND, "User doesn't exist!", 'USER_NOT_FOUND');
+  const data: Record<string, unknown> = { ...payload };
+  // never writable here, whatever the client sends (the schema strips them too)
+  for (const key of [
+    'role', 'verified', 'status', 'authentication', 'password', 'email', 'subscription',
+    'is_onboarding_completed', '_id', 'image', 'gallery', 'notifications_settings',
+    'identity_verified', 'age_verified', 'verification_status', 'verification_provider',
+    'verification_session_id', 'verification_decline_reason', 'verified_at', 'age', 'location',
+  ]) {
+    delete data[key];
   }
 
-  // fields that can never be changed through the profile endpoint
-  for (const key of ['role', 'verified', 'status', 'authentication', 'password', 'email', 'subscription', 'is_onboarding_completed', '_id']) {
-    delete (payload as any)[key];
-  }
-  if (!payload.image) delete payload.image;
-  if (!payload.gallery?.length) delete payload.gallery;
-
-  //unlink file here
-  if (payload.image) {
-    unlinkFile(isExistUser.image);
-  }
-
+  // the date of birth confirmed by the ID check can't be edited afterwards
   if (payload.date_of_birth) {
-    payload.age = new Date().getFullYear() - new Date(payload.date_of_birth).getFullYear();
-  }
-
-  if (payload.city || payload.country) {
-    const { lat, lng } = await googleMapHelper.getGeoCodeUsingAddress(`${payload.city ?? ''}, ${payload.country ?? ''}`);
-    payload.location = {
-      type: "Point",
-      coordinates: [lng, lat],
+    if (isExistUser.identity_verified) {
+      delete data.date_of_birth;
+    } else {
+      const dob = new Date(payload.date_of_birth);
+      const today = new Date();
+      let age = today.getFullYear() - dob.getFullYear();
+      const m = today.getMonth() - dob.getMonth();
+      if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) age--;
+      data.age = age;
     }
   }
 
+  // notification settings: only the keys sent change
+  if (payload.notifications_settings) {
+    for (const [key, value] of Object.entries(payload.notifications_settings)) {
+      if (key in NOTIFICATION_DEFAULTS && typeof value === 'boolean') {
+        data[`notifications_settings.${key}`] = value;
+      }
+    }
+  }
 
-  const updateDoc = await User.findOneAndUpdate({ _id: id }, payload, {
-    new: true,
-  });
+  // avatar: only from an uploaded file
+  const removedFiles: string[] = [];
+  if (files.image) {
+    data.image = files.image;
+    if (isExistUser.image) removedFiles.push(isExistUser.image);
+  }
 
-  return updateDoc;
+  // gallery: optional keep-list (existing photos) + uploaded files
+  const current = isExistUser.gallery || [];
+  const keep = payload.gallery;
+  const uploaded = files.gallery || [];
+  if (keep !== undefined || uploaded.length) {
+    if (keep) {
+      const unknown = keep.filter(p => !current.includes(p));
+      if (unknown.length) {
+        throw new ApiError(
+          StatusCodes.BAD_REQUEST,
+          'The gallery list can only contain photos that are already in your gallery',
+          'VALIDATION_ERROR',
+          { errorMessages: [{ path: 'gallery', message: `Not in your gallery: ${unknown.join(', ')}` }] }
+        );
+      }
+    }
+    const next = [...new Set([...(keep ?? []), ...uploaded])];
+    if (next.length > GALLERY_MAX) {
+      throw new ApiError(
+        StatusCodes.BAD_REQUEST,
+        `A gallery can have at most ${GALLERY_MAX} photos`,
+        'VALIDATION_ERROR'
+      );
+    }
+    data.gallery = next;
+    removedFiles.push(...current.filter(p => !next.includes(p)));
+  }
+
+  if (payload.city || payload.country) {
+    try {
+      const { lat, lng } = await googleMapHelper.getGeoCodeUsingAddress(
+        `${payload.city ?? isExistUser.city ?? ''}, ${payload.country ?? isExistUser.country ?? ''}`
+      );
+      // the helper answers 0,0 when the lookup fails: never store that
+      if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+        data.location = { type: 'Point', coordinates: [lng, lat] };
+      }
+    } catch {
+      // geocoding is best effort: the profile still saves
+    }
+  }
+
+  const updateDoc = await User.findOneAndUpdate({ _id: id }, { $set: data }, { new: true })
+    .populate('subscription')
+    .lean();
+
+  // delete replaced files only after the update succeeded
+  removedFiles.forEach(p => unlinkFile(p));
+
+  return toProfile(updateDoc);
 };
 
+/** DELETE /user/profile/gallery { image } */
+const deleteGalleryPhotoFromDB = async (user: JwtPayload, image: string) => {
+  const isExistUser = await User.findById(user.id);
+  if (!isExistUser || isExistUser.status === 'delete') {
+    throw new ApiError(StatusCodes.NOT_FOUND, "User doesn't exist!", 'USER_NOT_FOUND');
+  }
+  const gallery = isExistUser.gallery || [];
+  if (!gallery.includes(image)) {
+    throw new ApiError(StatusCodes.NOT_FOUND, 'This photo is not in your gallery', 'NOT_FOUND');
+  }
+  if (gallery.length <= GALLERY_MIN) {
+    throw new ApiError(
+      StatusCodes.BAD_REQUEST,
+      `Your gallery needs at least ${GALLERY_MIN} photos. Add another photo before removing this one.`,
+      'VALIDATION_ERROR'
+    );
+  }
+  const updateDoc = await User.findOneAndUpdate(
+    { _id: isExistUser._id },
+    { $pull: { gallery: image } },
+    { new: true }
+  )
+    .populate('subscription')
+    .lean();
+  unlinkFile(image);
+  return toProfile(updateDoc);
+};
 
 const completeOnboardingToDB = async (id: string, payload: ICompleteOnboarding) => {
   if (!Types.ObjectId.isValid(id)) {
@@ -1372,6 +1487,7 @@ export const UserService = {
   toggleBlockUserToDB,
   createUserToDB,
   getUserProfileFromDB,
+  deleteGalleryPhotoFromDB,
   updateProfileToDB,
   completeOnboardingToDB,
   getMatchUsersFromDB,

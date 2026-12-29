@@ -163,10 +163,13 @@ const verifyEmailToDB = async (payload: IVerifyEmail) => {
       { _id: isExistUser._id },
       { verified: true, authentication: { oneTimeCode: null, expireAt: null } }
     );
+    // the code proves the email is hers: sign her in, so onboarding
+    // (POST /user/complete-onboarding/:id) can be called with her token
     data = {
       email: isExistUser.email,
       _id: isExistUser._id,
       onboardingComplete: !!isExistUser.is_onboarding_completed,
+      ...AuthHelper.buildAuthPayload({ ...isExistUser.toObject(), verified: true }),
     };
     emailHelper.sendEmail(
       emailTemplate.welcome({ name: isExistUser.name, email: isExistUser.email })

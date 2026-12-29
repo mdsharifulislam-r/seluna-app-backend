@@ -45,6 +45,14 @@ router
   )
   .delete(auth(USER_ROLES.USER), UserController.deleteAccount);
 
+// remove one photo from your own gallery: { "image": "/gallery/a.jpg" }
+router.delete(
+  '/profile/gallery',
+  auth(USER_ROLES.USER),
+  validateRequest(UserValidation.deleteGalleryPhotoZodSchema, { assignBody: true }),
+  UserController.deleteGalleryPhoto
+);
+
 router
   .route('/')
   .post(
@@ -79,7 +87,10 @@ router.post(
   validateRequest(UserValidation.objectIdParamZodSchema),
   UserController.toggleBlockUser
 );
+// needs the user's own access token (returned by POST /auth/verify-email
+// and POST /auth/login); :id must be the same user
 const completeOnboardingHandlers = [
+  auth(USER_ROLES.USER),
   fileUploadHandler([{
     name: 'gallery',
     maxCount: 6,

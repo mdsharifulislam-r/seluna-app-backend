@@ -43,6 +43,15 @@ const createUserZodSchema = z.object({
   ),
 });
 
+const deleteGalleryPhotoZodSchema = z.object({
+  body: z.object({
+    image: z
+      .string({ required_error: 'image is required (the gallery path, e.g. "/gallery/a.jpg")' })
+      .trim()
+      .min(1, 'image is required'),
+  }),
+});
+
 const updateUserZodSchema = z.object({
   name: z.string().optional(),
   contact: z.string().optional(),
@@ -50,7 +59,7 @@ const updateUserZodSchema = z.object({
   country: z.string().optional(),
   bio: z.string().optional(),
   date_of_birth: z.coerce.date().optional(),
-  image: z.string().optional(),
+  // `image` is only set by uploading a file (multipart part "image")
   location_visibility: z.nativeEnum(LOCATION_VISIBILITY).optional(),
   show_my_age: z.boolean().optional(),
   show_up_coming_trips: z.boolean().optional(),
@@ -60,16 +69,23 @@ const updateUserZodSchema = z.object({
   gender: z
     .enum(['female'], { errorMap: () => ({ message: 'Seluna is for women only' }) })
     .optional(),
-  gallery: z.array(z.string()).optional(),
+  // optional "keep" list: photos already in your gallery to keep, in order.
+  // Uploaded "gallery" files are added after them. Without this list, uploaded
+  // gallery files replace the whole gallery.
+  gallery: z.array(z.string()).max(6, 'A gallery can have at most 6 photos').optional(),
   allow_match_suggestions: z.boolean().optional(),
   allow_all_events_invitations: z.boolean().optional(),
-  notifications_settings: z.object({
-    all_notifications: z.boolean().optional().default(true),
-    matches: z.boolean().optional().default(true),
-    messages: z.boolean().optional().default(true),
-    events: z.boolean().optional().default(true),
-    offer_and_updates: z.boolean().optional().default(true),
-  }).optional(),
+  // only the keys sent are changed (others keep their saved value)
+  notifications_settings: z
+    .object({
+      all_notifications: z.boolean().optional(),
+      matches: z.boolean().optional(),
+      messages: z.boolean().optional(),
+      events: z.boolean().optional(),
+      offer_and_updates: z.boolean().optional(),
+      email_notifications: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 
@@ -235,4 +251,5 @@ export const UserValidation = {
   homeFeedQueryZodSchema,
   updateNotificationSettingsZodSchema,
   objectIdParamZodSchema,
+  deleteGalleryPhotoZodSchema,
 };
