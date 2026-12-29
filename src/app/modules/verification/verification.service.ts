@@ -90,7 +90,7 @@ const notify = (userId: Types.ObjectId | string, title: string, message: string)
 /** Starts a Veriff session and returns the hosted verification URL. */
 const createSession = async (
   authUser: JwtPayload,
-  opts: { returnUrl?: string }
+  opts: { returnUrl?: string; fallbackUrl?: string }
 ) => {
   const { api_key, base_url, redirect_url } = config.veriff;
   if (!api_key || !base_url) {
@@ -122,7 +122,11 @@ const createSession = async (
     },
     vendorData: String(user._id),
   };
-  const callback = opts.returnUrl || redirect_url;
+  // A phone cannot open a localhost URL: the user would be stuck on an
+  // error page after finishing Veriff. Use our own "done" page instead.
+  const isLocal = (u?: string) => !!u && /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)([:/]|$)/i.test(u);
+  const callback =
+    opts.returnUrl || (redirect_url && !isLocal(redirect_url) ? redirect_url : opts.fallbackUrl);
   if (callback) verification.callback = callback;
 
   let data: any = {};

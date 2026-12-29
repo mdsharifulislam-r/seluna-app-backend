@@ -7,6 +7,7 @@ import { VerificationService } from './verification.service';
 const createSession = catchAsync(async (req: Request, res: Response) => {
   const result = await VerificationService.createSession(req.user, {
     returnUrl: req.body?.returnUrl,
+    fallbackUrl: `${req.protocol}://${req.get('host')}/api/v1/verification/complete`,
   });
   sendResponse(res, {
     success: true,
