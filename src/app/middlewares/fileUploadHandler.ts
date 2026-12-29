@@ -38,15 +38,21 @@ const fileUploadHandler = (customFile: FileUpload[] = []) => {
     },
   ];
 
-  // merge custom config
+  // merge custom config (a custom entry replaces a default with the same name,
+  // e.g. { name: 'image', maxCount: 1 })
   if (customFile.length) {
     for (const el of customFile) {
-      fileTypeArray.push({
+      const existing = fileTypeArray.find(f => f.name === el.name);
+      const entry = {
         name: el.name,
         // custom fields (e.g. gallery) accept images unless types are given
-        type: el.type?.length ? el.type : ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/heic'],
-        maxCount: el.maxCount ?? 3,
-      });
+        type: el.type?.length
+          ? el.type
+          : existing?.type ?? ['image/jpeg', 'image/png', 'image/jpg', 'image/webp', 'image/heic'],
+        maxCount: el.maxCount ?? existing?.maxCount ?? 3,
+      };
+      if (existing) Object.assign(existing, entry);
+      else fileTypeArray.push(entry);
     }
   }
 
@@ -80,14 +86,16 @@ const fileUploadHandler = (customFile: FileUpload[] = []) => {
     },
 
     filename: (req, file, cb) => {
-      const ext = path.extname(file.originalname);
-      const name =
+      // URL-safe name: letters, digits and dashes only, plus a unique suffix
+      const ext = path.extname(file.originalname).toLowerCase().replace(/[^a-z0-9.]/g, '').slice(0, 10);
+      const base =
         path
-          .basename(file.originalname, ext)
+          .basename(file.originalname, path.extname(file.originalname))
           .toLowerCase()
-          .replace(/\s+/g, '-') +
-        '-' +
-        Date.now();
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 40) || 'file';
+      const name = `${base}-${Date.now()}-${Math.round(Math.random() * 1e6)}`;
 
       cb(null, name + ext);
     },
