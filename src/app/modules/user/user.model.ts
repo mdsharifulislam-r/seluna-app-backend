@@ -88,6 +88,10 @@ const userSchema = new Schema<IUser, UserModal>(
       enum: [...Object.values(VERIFICATION_DECLINE_REASON), null],
       default: null,
     },
+    verification_decline_detail: {
+      type: String,
+      default: null,
+    },
     authentication: {
       type: {
         isResetPassword: {

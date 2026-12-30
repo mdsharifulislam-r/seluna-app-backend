@@ -56,6 +56,7 @@ const statusView = (u: any) => {
     verification_provider: u?.verification_provider || null,
     verified_at: u?.verified_at || null,
     verification_decline_reason: u?.verification_decline_reason || null,
+    verification_decline_detail: u?.verification_decline_detail || null,
     can_retry: !(identityVerified && ageVerified),
     // a women-only (gender) decline is final: no manual review
     can_request_manual_review:
@@ -158,6 +159,7 @@ const createSession = async (
       $set: {
         verification_status: VERIFICATION_STATUS.PENDING,
         verification_decline_reason: null,
+        verification_decline_detail: null,
         verification_provider: PROVIDER,
         verification_session_id: data.verification.id,
       },
@@ -220,7 +222,51 @@ type VeriffDecision = {
     vendorData?: string;
     /** "YYYY-MM-DD" */
     person?: { dateOfBirth?: string | null; gender?: string | null };
+    /** Veriff's decline / resubmission reason, e.g. 207 "Document expired". */
+    reason?: string | null;
+    reasonCode?: number | null;
   };
+};
+
+/**
+ * Veriff reason codes in words a member can act on. Fraud-related codes get a
+ * neutral message on purpose. Unknown codes fall back to a general message.
+ */
+const VERIFF_REASON_MESSAGES: Record<number, string> = {
+  102: 'The document could not be accepted. Please use your original ID, not a copy or an edited photo.',
+  103: 'The selfie did not match the photo on your ID. Please try again in good light, facing the camera.',
+  105: 'We could not complete the check. Please try again or contact support.',
+  106: 'We could not complete the check. Please contact support.',
+  108: 'This verification matches another account. Please contact support.',
+  109: 'This verification matches another account. Please contact support.',
+  110: 'This ID is already used by another account. Please contact support.',
+  112: 'Verification is not available from your current location or network.',
+  201: 'Some photos or the video were missing. Please take every photo the steps ask for.',
+  204: 'The photos were not clear enough. Please retake them in good light without glare or blur.',
+  205: 'The document looks damaged. Please use an undamaged ID.',
+  206: 'This type of document is not supported. Please use a passport, ID card or driving licence.',
+  207: 'The document has expired. Please use a valid ID.',
+};
+
+const declineDetailFor = (
+  status: VERIFICATION_STATUS,
+  declineReason: VERIFICATION_DECLINE_REASON | null,
+  reasonCode?: number | null
+): string | null => {
+  if (declineReason === VERIFICATION_DECLINE_REASON.UNDER_AGE) {
+    return 'Seluna is for members aged 18 and over, and your ID shows you are younger.';
+  }
+  if (declineReason === VERIFICATION_DECLINE_REASON.GENDER_NOT_ELIGIBLE) {
+    return 'Seluna is a community for women only, and your ID does not show female.';
+  }
+  if (status === VERIFICATION_STATUS.EXPIRED || status === VERIFICATION_STATUS.ABANDONED) {
+    return 'The verification was not finished in time. Please start again.';
+  }
+  if (status !== VERIFICATION_STATUS.DECLINED && status !== VERIFICATION_STATUS.RESUBMISSION_REQUESTED) {
+    return null;
+  }
+  const known = reasonCode != null ? VERIFF_REASON_MESSAGES[Number(reasonCode)] : undefined;
+  return known || 'We could not verify your ID. Please try again with a valid ID in good light.';
 };
 
 /**
@@ -269,6 +315,8 @@ const applyDecision = async (event: VeriffDecision) => {
     declineReason = VERIFICATION_DECLINE_REASON.VERIFF_DECLINED;
   }
 
+  const declineDetail = declineDetailFor(finalStatus, declineReason, v.reasonCode);
+
   // duplicate delivery of the same decision, or an out-of-order one for a
   // session that is already approved (admins can still change it manually)
   if (
@@ -290,6 +338,7 @@ const applyDecision = async (event: VeriffDecision) => {
           age_verified: true,
           verification_status: VERIFICATION_STATUS.APPROVED,
           verification_decline_reason: null,
+          verification_decline_detail: null,
           verification_provider: PROVIDER,
           verified_at: new Date(),
           gender: 'female',
@@ -309,6 +358,7 @@ const applyDecision = async (event: VeriffDecision) => {
           age_verified: false,
           verification_status: finalStatus,
           verification_decline_reason: declineReason,
+          verification_decline_detail: declineDetail,
           ...(status === VERIFICATION_STATUS.APPROVED ? dobUpdate : {}),
         },
       }
@@ -323,12 +373,16 @@ const applyDecision = async (event: VeriffDecision) => {
         finalStatus === VERIFICATION_STATUS.RESUBMISSION_REQUESTED
           ? 'Please resubmit your verification'
           : 'Verification not completed',
-        'Open your profile to try again or request a manual review.'
+        declineDetail
+          ? `${declineDetail} Open the app to try again or request a manual review.`
+          : 'Open your profile to try again or request a manual review.'
       );
     }
   }
 
-  logger.info(`veriff-webhook processed user=${userId} status=${finalStatus} reason=${declineReason}`);
+  logger.info(
+    `veriff-webhook processed user=${userId} status=${finalStatus} reason=${declineReason} code=${v.reasonCode ?? '-'}`
+  );
   return { handled: true, status: finalStatus, decline_reason: declineReason };
 };
 
@@ -348,6 +402,7 @@ const adminSetDecision = async (userId: string, decision: 'approved' | 'declined
           age_verified: true,
           verification_status: VERIFICATION_STATUS.APPROVED,
           verification_decline_reason: null,
+          verification_decline_detail: null,
           verification_provider: user.verification_provider || 'Manual review',
           verified_at: new Date(),
         },
@@ -363,6 +418,7 @@ const adminSetDecision = async (userId: string, decision: 'approved' | 'declined
           age_verified: false,
           verification_status: VERIFICATION_STATUS.DECLINED,
           verification_decline_reason: VERIFICATION_DECLINE_REASON.VERIFF_DECLINED,
+          verification_decline_detail: 'Our team could not confirm your identity. You can try again.',
           verified_at: null,
         },
       }

@@ -132,7 +132,7 @@ const updateProfileToDB = async (
     'role', 'verified', 'status', 'authentication', 'password', 'email', 'subscription',
     'is_onboarding_completed', '_id', 'image', 'gallery', 'notifications_settings',
     'identity_verified', 'age_verified', 'verification_status', 'verification_provider',
-    'verification_session_id', 'verification_decline_reason', 'verified_at', 'age', 'location',
+    'verification_session_id', 'verification_decline_reason', 'verification_decline_detail', 'verified_at', 'age', 'location',
   ]) {
     delete data[key];
   }

@@ -57,6 +57,8 @@ export type IUser = {
   verification_session_id?: string | null;
   verified_at?: Date | null;
   verification_decline_reason?: VERIFICATION_DECLINE_REASON | null;
+  /** Plain-language reason shown to the user after a decline or resubmission. */
+  verification_decline_detail?: string | null;
 
   authentication?: {
     isResetPassword: boolean;

@@ -1,9 +1,14 @@
 /**
  * Shown in the phone's in-app browser when the user finishes the Veriff flow
- * (Veriff redirects to it as the session `callback`). The app closes the
- * browser by itself once the decision arrives; this page tells the user that
- * she can also close it.
+ * (Veriff redirects to it as the session `callback`). It opens the app at
+ * once through the seluna:// link (the app registers that scheme), which
+ * closes the browser on Android. The button is the fallback when a browser
+ * blocks opening an app without a tap.
  */
+export const APP_RETURN_URL = 'seluna://verification-complete';
+// Chrome (Android) opens apps more reliably through an intent:// link
+const ANDROID_RETURN_URL = 'intent://verification-complete#Intent;scheme=seluna;end';
+
 export const verificationCompletePage = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -26,15 +31,29 @@ export const verificationCompletePage = `<!DOCTYPE html>
   h1 { font-size: 22px; margin: 16px 0 8px; }
   p { font-size: 15px; line-height: 1.5; color: #cfc6e0; margin: 0 0 12px; }
   .hint { font-size: 13px; color: #9d93b3; margin-top: 20px; }
+  .btn {
+    display: inline-block; margin-top: 12px; padding: 14px 28px; border-radius: 999px;
+    background: linear-gradient(135deg, #b48cf0, #8a5cd6); color: #fff; font-weight: 600;
+    font-size: 15px; text-decoration: none;
+  }
 </style>
 </head>
 <body>
   <main class="card">
     <div class="moon" aria-hidden="true">🌙</div>
     <h1>Thank you!</h1>
-    <p>Your verification has been submitted. We are checking it now, this usually takes a minute.</p>
-    <p>Go back to the Seluna app. It will move on as soon as you are verified.</p>
-    <p class="hint">You can close this page.</p>
+    <p>Your verification has been submitted. Taking you back to Seluna&hellip;</p>
+    <a class="btn" id="open-app" href="${APP_RETURN_URL}">Open Seluna</a>
+    <p class="hint">The app moves on as soon as you are verified. You can close this page.</p>
   </main>
+  <script>
+    (function () {
+      var android = /android/i.test(navigator.userAgent);
+      var target = android ? '${ANDROID_RETURN_URL}' : '${APP_RETURN_URL}';
+      document.getElementById('open-app').setAttribute('href', target);
+      // open the app straight away, no tap needed
+      window.location.replace(target);
+    })();
+  </script>
 </body>
 </html>`;
