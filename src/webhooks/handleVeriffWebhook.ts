@@ -19,7 +19,8 @@ const safeEqualHex = (a: string, b: string) => {
  * to a week (at-least-once, unordered).
  */
 export const handleVeriffWebhook = async (req: Request, res: Response) => {
-  const secret = config.veriff.shared_secret;
+  // a stray space or newline copied with the secret breaks every signature
+  const secret = (config.veriff.shared_secret || '').trim();
   if (!secret) {
     errorLogger.error('veriff-webhook: VERIFF_SHARED_SECRET not configured');
     return res.status(StatusCodes.SERVICE_UNAVAILABLE).json({ error: 'not configured' });
@@ -32,13 +33,23 @@ export const handleVeriffWebhook = async (req: Request, res: Response) => {
   );
   const computed = crypto.createHmac('sha256', secret).update(rawBuffer).digest('hex');
   if (!signature || !safeEqualHex(computed, signature)) {
-    errorLogger.error('veriff-webhook: invalid signature');
+    // No secrets or signatures here, only what helps find the cause:
+    // a different x-auth-client means the webhook URL is set on another
+    // integration (e.g. live vs test) than VERIFF_API_KEY / VERIFF_SHARED_SECRET.
+    const client = String(req.headers['x-auth-client'] || req.headers['vrf-auth-client'] || '');
+    const apiKey = (config.veriff.api_key || '').trim();
+    errorLogger.error(
+      `veriff-webhook: invalid signature (signature header: ${signature ? 'yes' : 'missing'}, ` +
+        `x-auth-client matches VERIFF_API_KEY: ${client ? (client === apiKey ? 'yes' : 'NO') : 'no header'}, ` +
+        `body bytes: ${rawBuffer.length}, content-type: ${req.headers['content-type'] || '-'})`
+    );
     return res.status(StatusCodes.UNAUTHORIZED).json({ error: 'invalid signature' });
   }
 
   // x-auth-client carries the integration's API key
   const authClient = String(req.headers['x-auth-client'] || req.headers['vrf-auth-client'] || '');
-  if (config.veriff.api_key && authClient && authClient !== config.veriff.api_key) {
+  const apiKey = (config.veriff.api_key || '').trim();
+  if (apiKey && authClient && authClient !== apiKey) {
     errorLogger.error('veriff-webhook: x-auth-client does not match VERIFF_API_KEY');
     return res.status(StatusCodes.UNAUTHORIZED).json({ error: 'invalid client' });
   }
