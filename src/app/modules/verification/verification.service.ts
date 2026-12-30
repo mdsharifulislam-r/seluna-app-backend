@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { StatusCodes } from 'http-status-codes';
 import { JwtPayload } from 'jsonwebtoken';
 import { Types } from 'mongoose';
@@ -169,8 +170,29 @@ const createSession = async (
   return { url: data.verification.url as string, session_id: data.verification.id as string };
 };
 
+/** Last time each user's pending session was looked up at Veriff. */
+const lastVeriffSync = new Map<string, number>();
+const SYNC_EVERY_MS = 8000;
+
 const getStatus = async (authUser: JwtPayload) => {
-  const user = await findActiveUser(authUser.id);
+  let user = await findActiveUser(authUser.id, '+verification_session_id');
+  // Don't depend only on the webhook: while a session is pending, ask Veriff
+  // directly (at most every few seconds per user) so the app gets the result.
+  const key = String(user._id);
+  const sessionId = user.verification_session_id;
+  const now = Date.now();
+  if (
+    sessionId &&
+    user.verification_status === VERIFICATION_STATUS.PENDING &&
+    now - (lastVeriffSync.get(key) || 0) > SYNC_EVERY_MS
+  ) {
+    lastVeriffSync.set(key, now);
+    const result = await syncDecisionFromVeriff(sessionId).catch(err => {
+      errorLogger.error('veriff-sync: failed', err);
+      return null;
+    });
+    if (result?.handled) user = await findActiveUser(authUser.id);
+  }
   return statusView(user);
 };
 
@@ -219,7 +241,7 @@ type VeriffDecision = {
   verification?: {
     id?: string;
     status?: string;
-    vendorData?: string;
+    vendorData?: string | null;
     /** "YYYY-MM-DD" */
     person?: { dateOfBirth?: string | null; gender?: string | null };
     /** Veriff's decline / resubmission reason, e.g. 207 "Document expired". */
@@ -269,22 +291,102 @@ const declineDetailFor = (
   return known || 'We could not verify your ID. Please try again with a valid ID in good light.';
 };
 
+/** Full Auto fields are `{ value, confidenceCategory, sources }`; classic ones are plain. */
+const fieldValue = (f: any): string | null => {
+  if (f == null) return null;
+  if (typeof f === 'object') return f.value != null ? String(f.value) : null;
+  return String(f);
+};
+
 /**
- * Applies a signature-checked Veriff decision webhook. Never throws for bad
+ * Turns any Veriff decision into the classic shape used below:
+ * - classic webhook / GET /decision: { verification: { id, status, vendorData, person, reasonCode } }
+ * - Full Auto webhook: { sessionId, vendorData, data: { verification: { decision, person } } }
+ * - Full Auto GET /decision/fullauto: { decision, person }
+ */
+const normalizeDecision = (raw: any, sessionIdHint?: string): VeriffDecision => {
+  if (raw?.verification?.id && raw?.verification?.status) return raw;
+  const v = raw?.data?.verification || raw?.verification || raw || {};
+  const person = v.person || {};
+  return {
+    verification: {
+      id: raw?.sessionId || raw?.verification?.id || sessionIdHint,
+      status: v.decision || v.status,
+      vendorData: raw?.vendorData ?? v.vendorData ?? null,
+      person: { dateOfBirth: fieldValue(person.dateOfBirth), gender: fieldValue(person.gender) },
+      reason: v.reason ?? null,
+      reasonCode: v.reasonCode ?? null,
+    },
+  };
+};
+
+const veriffGet = async (path: string, sessionId: string) => {
+  const { api_key, shared_secret, base_url } = config.veriff;
+  const res = await fetch(`${base_url}${path}`, {
+    headers: {
+      'X-AUTH-CLIENT': (api_key || '').trim(),
+      'X-HMAC-SIGNATURE': crypto
+        .createHmac('sha256', (shared_secret || '').trim())
+        .update(sessionId)
+        .digest('hex'),
+    },
+    // Veriff wants the webhook answered within 5 s
+    signal: AbortSignal.timeout(4000),
+  });
+  if (!res.ok) return null;
+  return res.json().catch(() => null);
+};
+
+/** Reads a session's decision from Veriff's API (Full Auto first, then classic). */
+const fetchDecisionFromVeriff = async (sessionId: string): Promise<VeriffDecision | null> => {
+  const { api_key, shared_secret, base_url } = config.veriff;
+  if (!api_key || !shared_secret || !base_url) return null;
+  const id = encodeURIComponent(sessionId);
+
+  const fullAuto = await veriffGet(`/v1/sessions/${id}/decision/fullauto?version=1.0.0`, sessionId);
+  if (fullAuto?.decision) return normalizeDecision(fullAuto, sessionId);
+
+  const classic = await veriffGet(`/v1/sessions/${id}/decision`, sessionId);
+  if (classic?.verification?.status) return normalizeDecision(classic, sessionId);
+  return null; // no decision yet
+};
+
+/**
+ * Applies the decision Veriff's API has for this session. Safe to call with an
+ * untrusted session id: the data comes from Veriff, and only the user whose
+ * current session it is can be changed.
+ */
+const syncDecisionFromVeriff = async (sessionId: string) => {
+  const decision = await fetchDecisionFromVeriff(sessionId);
+  if (!decision) return { handled: false, reason: 'no decision yet' };
+  // the id we asked for, not one from the response
+  decision.verification = { ...decision.verification, id: sessionId };
+  return applyDecision(decision);
+};
+
+/**
+ * Applies a Veriff decision (classic or Full Auto shape). Never throws for bad
  * payloads. Event webhooks (started / submitted, no `verification` object)
  * are ignored. Delivery is at-least-once and unordered, so this is idempotent.
  */
-const applyDecision = async (event: VeriffDecision) => {
+const applyDecision = async (input: unknown) => {
+  const event = normalizeDecision(input);
   const v = event?.verification || {};
   const status = v.status ? DECISION_MAP[v.status] : undefined;
   const sessionId = v.id;
   const userId = v.vendorData || '';
 
-  if (!status || !sessionId || !Types.ObjectId.isValid(userId)) {
+  if (!status || !sessionId) {
     return { handled: false, reason: 'ignored event' };
   }
 
-  const user = await User.findById(userId).select('+verification_session_id');
+  // Full Auto answers from the API carry no vendorData: find the user by session
+  let user = Types.ObjectId.isValid(userId)
+    ? await User.findById(userId).select('+verification_session_id')
+    : null;
+  if (!user) {
+    user = await User.findOne({ verification_session_id: sessionId }).select('+verification_session_id');
+  }
   if (!user) return { handled: false, reason: 'user not found' };
 
   // ignore late decisions for an older session once a new one was started
@@ -434,5 +536,6 @@ export const VerificationService = {
   getStatus,
   requestManualReview,
   applyDecision,
+  syncDecisionFromVeriff,
   adminSetDecision,
 };

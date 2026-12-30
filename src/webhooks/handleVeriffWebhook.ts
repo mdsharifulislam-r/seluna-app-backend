@@ -3,7 +3,9 @@ import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import config from '../config';
 import { VerificationService } from '../app/modules/verification/verification.service';
-import { errorLogger } from '../shared/logger';
+import { errorLogger, logger } from '../shared/logger';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const safeEqualHex = (a: string, b: string) => {
   const ab = Buffer.from(a.toLowerCase(), 'utf8');
@@ -32,32 +34,46 @@ export const handleVeriffWebhook = async (req: Request, res: Response) => {
     req.headers['x-hmac-signature'] || req.headers['vrf-hmac-signature'] || ''
   );
   const computed = crypto.createHmac('sha256', secret).update(rawBuffer).digest('hex');
-  if (!signature || !safeEqualHex(computed, signature)) {
-    // No secrets or signatures here, only what helps find the cause:
-    // a different x-auth-client means the webhook URL is set on another
-    // integration (e.g. live vs test) than VERIFF_API_KEY / VERIFF_SHARED_SECRET.
-    const client = String(req.headers['x-auth-client'] || req.headers['vrf-auth-client'] || '');
-    const apiKey = (config.veriff.api_key || '').trim();
-    errorLogger.error(
-      `veriff-webhook: invalid signature (signature header: ${signature ? 'yes' : 'missing'}, ` +
-        `x-auth-client matches VERIFF_API_KEY: ${client ? (client === apiKey ? 'yes' : 'NO') : 'no header'}, ` +
-        `body bytes: ${rawBuffer.length}, content-type: ${req.headers['content-type'] || '-'})`
-    );
-    return res.status(StatusCodes.UNAUTHORIZED).json({ error: 'invalid signature' });
-  }
-
   // x-auth-client carries the integration's API key
-  const authClient = String(req.headers['x-auth-client'] || req.headers['vrf-auth-client'] || '');
+  const authClient = String(req.headers['x-auth-client'] || req.headers['vrf-auth-client'] || '').trim();
   const apiKey = (config.veriff.api_key || '').trim();
   if (apiKey && authClient && authClient !== apiKey) {
     errorLogger.error('veriff-webhook: x-auth-client does not match VERIFF_API_KEY');
     return res.status(StatusCodes.UNAUTHORIZED).json({ error: 'invalid client' });
   }
 
-  let event: any;
+  let event: any = null;
   try {
     event = JSON.parse(rawBody);
   } catch {
+    event = null;
+  }
+
+  const signatureOk = !!signature && safeEqualHex(computed, signature);
+  if (!signatureOk) {
+    // Full Auto webhooks have been seen failing the documented check although
+    // the same secret works for the API. The body is not trusted then: the
+    // decision is read from Veriff's API with our own credentials instead.
+    const sessionId = String(event?.sessionId || event?.verification?.id || event?.id || '');
+    if (authClient && authClient === apiKey && UUID.test(sessionId)) {
+      try {
+        const result = await VerificationService.syncDecisionFromVeriff(sessionId);
+        logger.info(`veriff-webhook: signature mismatch, decision read from the Veriff API (${'status' in result ? result.status : result.reason})`);
+        return res.status(StatusCodes.OK).json({ ok: true, ...result });
+      } catch (error) {
+        errorLogger.error('veriff-webhook: reading the decision from the Veriff API failed', error);
+        return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'processing failed' });
+      }
+    }
+    errorLogger.error(
+      `veriff-webhook: invalid signature (signature header: ${signature ? 'yes' : 'missing'}, ` +
+        `x-auth-client matches VERIFF_API_KEY: ${authClient ? (authClient === apiKey ? 'yes' : 'NO') : 'no header'}, ` +
+        `body bytes: ${rawBuffer.length}, content-type: ${req.headers['content-type'] || '-'})`
+    );
+    return res.status(StatusCodes.UNAUTHORIZED).json({ error: 'invalid signature' });
+  }
+
+  if (!event) {
     return res.status(StatusCodes.OK).json({ ok: true });
   }
 
